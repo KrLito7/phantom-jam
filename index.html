@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="zh-CN" translate="no" class="notranslate">
+<head>
+<meta charset="utf-8" />
+<meta name="google" content="notranslate" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0" />
+<title>幽灵堵车 · 交互式物理流模拟器</title>
+<style>
+  :root {
+    --bg: #070A12;
+    --panel: rgba(13, 21, 38, 0.9);
+    --ice: #5CE1FF;
+    --rose: #FF3B6B;
+    --amber: #FF9F43;
+    --gold: #FFD166;
+    --ink: #F8F9F8;
+    --muted: #8E9AAF;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: radial-gradient(circle at 50% 35%, #0E1930 0%, var(--bg) 70%);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 20px 16px 36px;
+  }
+  .header { text-align: center; max-width: 680px; margin-bottom: 14px; }
+  .tag { font-family: ui-monospace, monospace; font-size: 12px; letter-spacing: 2px; color: var(--ice); }
+  h1 { margin: 6px 0; font-size: 26px; font-weight: 800; }
+  .sub { font-size: 14px; color: var(--muted); line-height: 1.5; }
+  .stage-wrap {
+    position: relative;
+    width: min(520px, 94vw);
+    aspect-ratio: 1 / 1;
+    display: grid;
+    place-items: center;
+  }
+  canvas { width: 100%; height: 100%; display: block; }
+  .controls {
+    width: min(560px, 94vw);
+    background: var(--panel);
+    border: 1px solid rgba(92, 225, 255, 0.24);
+    border-radius: 18px;
+    padding: 18px 20px;
+    display: grid;
+    gap: 14px;
+    box-shadow: 0 18px 50px rgba(0,0,0,0.45);
+  }
+  .row { display: grid; gap: 6px; }
+  .row-top { display: flex; justify-content: space-between; font-size: 14px; }
+  .val { font-family: ui-monospace, monospace; color: var(--ice); font-weight: 700; }
+  input[type=range] { width: 100%; accent-color: var(--ice); cursor: pointer; }
+  .btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+  button {
+    flex: 1 1 130px;
+    padding: 11px 14px;
+    border-radius: 12px;
+    border: 1px solid rgba(255,255,255,0.16);
+    background: rgba(255,255,255,0.06);
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform .12s, background .2s, border-color .2s;
+  }
+  button:active { transform: scale(0.97); }
+  button.brake { border-color: rgba(255, 59, 107, 0.6); color: var(--rose); background: rgba(255, 59, 107, 0.12); }
+  button.sponge { border-color: rgba(255, 209, 102, 0.55); color: var(--gold); }
+  button.sponge.active { background: rgba(255, 209, 102, 0.22); box-shadow: 0 0 20px rgba(255, 209, 102, 0.25); }
+  .legend { display: flex; justify-content: center; gap: 18px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="tag">PHYSICS SIM · 幽灵堵车物理模拟</div>
+    <h1>幽灵堵车 · 交互式物理流模拟器</h1>
+    <div class="sub">基于 Bando 跟驰模型与 Stern (2018) 单车消波控制。轻点一次「轻踩半秒刹车」看红波倒灌，再打开「海绵金车」看它如何 1 车吸干整条拥堵波。</div>
+  </div>
+
+  <div class="stage-wrap">
+    <canvas id="cv" width="900" height="900"></canvas>
+  </div>
+
+  <div class="controls">
+    <div class="row">
+      <div class="row-top"><span>车流密度（车辆数 N）</span><span class="val" id="vN">26 辆</span></div>
+      <input id="slN" type="range" min="12" max="42" value="26" />
+    </div>
+    <div class="row">
+      <div class="row-top"><span>人类反应灵敏度（越左越迟钝、越易堵）</span><span class="val" id="vA">1.90</span></div>
+      <input id="slA" type="range" min="1.3" max="6.0" step="0.1" value="1.9" />
+    </div>
+    <div class="btns">
+      <button class="brake" id="btnBrake">⚡ 轻踩 0.5s 刹车</button>
+      <button class="sponge" id="btnSponge">🟡 海绵金车：关闭</button>
+      <button id="btnReset">↺ 重置均匀车流</button>
+    </div>
+    <div class="legend">
+      <span><i class="dot" style="background:var(--ice)"></i>顺畅巡航</span>
+      <span><i class="dot" style="background:var(--rose)"></i>急刹 / 拥堵波</span>
+      <span><i class="dot" style="background:var(--gold)"></i>控速缓冲金车</span>
+    </div>
+  </div>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const W = 900, H = 900, CX = 450, CY = 450, R = 330;
+
+let N = 26, L = 320, sMin = 4.4, hc = 11.8, w = 2.5, vmax = 24.0;
+let alpha = 1.9;
+let spongeOn = false;
+let brakeTimer = 0;
+let x = [], v = [], a = [];
+
+function V(s) {
+  if (s <= sMin) return 0;
+  const k = Math.tanh((hc - sMin) / w);
+  return Math.max(0, vmax * ((Math.tanh((s - hc) / w) + k) / (1 + k)));
+}
+
+function resetSim() {
+  L = Math.max(180, N * 12.6);
+  const s0 = L / N;
+  const vEq = V(s0);
+  x = new Float64Array(N);
+  v = new Float64Array(N);
+  a = new Float64Array(N);
+  for (let i = 0; i < N; i++) { x[i] = i * s0; v[i] = vEq; }
+  brakeTimer = 0;
+}
+
+function mixHex(c1, c2, t) {
+  const p = h => [parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)];
+  const a1 = p(c1), a2 = p(c2);
+  return `rgb(${Math.round(a1[0]+(a2[0]-a1[0])*t)},${Math.round(a1[1]+(a2[1]-a1[1])*t)},${Math.round(a1[2]+(a2[2]-a1[2])*t)})`;
+}
+
+function step(dt) {
+  const s0 = L / N, vEq = V(s0);
+  let sumV = 0;
+  for (let i = 0; i < N; i++) sumV += v[i];
+  const avgV = sumV / N;
+
+  for (let i = 0; i < N; i++) {
+    const j = (i + 1) % N;
+    let s = x[j] - x[i]; if (s <= 0) s += L;
+    const dv = v[j] - v[i];
+    let acc = alpha * (V(s) - v[i]) + (dv < 0 && s < hc + 3 ? 0.35 * dv : 0);
+    if (s < sMin + 1.6) {
+      const pen = (sMin + 1.6 - s) / 1.6;
+      acc -= 18 * pen * pen;
+      if (dv < 0) acc += 3 * dv * pen;
+    }
+    if (i === 5 && brakeTimer > 0) acc -= 18.0;
+    if (spongeOn && i === 0) {
+      const sSafe = Math.max(0.1, s - (sMin + 1.5));
+      const vLead = v[j];
+      const vHold = Math.max(avgV * 0.96, vEq * 0.65);
+      let vCmd = Math.min(vEq * 0.9, vHold + 1.2);
+      if (sSafe <= 5.5) vCmd = Math.min(vCmd, Math.max(1.5, vLead * 0.95));
+      else if (sSafe < 22) {
+        const u = (sSafe - 5.5) / 16.5;
+        const vl = Math.min(vCmd, vLead + 1.5);
+        vCmd = vl + (vCmd - vl) * (u * u * (3 - 2 * u));
+      }
+      acc = 2.4 * (vCmd - v[i]);
+    }
+    a[i] = Math.max(-16, Math.min(6.5, acc));
+  }
+  for (let i = 0; i < N; i++) { v[i] = Math.max(0, v[i] + a[i] * dt); x[i] += v[i] * dt; }
+  for (let i = 0; i < N; i++) {
+    const j = (i + 1) % N;
+    let s = x[j] - x[i]; if (s <= 0) s += L;
+    if (s < sMin * 0.86) v[i] = Math.min(v[i], v[j] * 0.85);
+  }
+  if (brakeTimer > 0) brakeTimer = Math.max(0, brakeTimer - dt);
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  const vEq = V(L / N);
+
+  // Track
+  ctx.beginPath(); ctx.arc(CX, CY, R, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(92,225,255,0.08)'; ctx.lineWidth = 44; ctx.stroke();
+  ctx.beginPath(); ctx.arc(CX, CY, R - 22, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(130,175,220,0.25)'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.beginPath(); ctx.arc(CX, CY, R + 22, 0, Math.PI * 2); ctx.stroke();
+
+  let sumV = 0, jamCount = 0;
+  for (let i = 0; i < N; i++) {
+    sumV += v[i];
+    if (v[i] < vEq * 0.5) jamCount++;
+    const px = ((x[i] % L) + L) % L;
+    const ang = -(px / L) * Math.PI * 2;
+    const cx = CX + Math.cos(ang) * R, cy = CY + Math.sin(ang) * R;
+    const isGold = spongeOn && i === 0;
+    const ratio = Math.min(1, v[i] / Math.max(1e-3, vEq));
+    let col = ratio > 0.72 ? '#5CE1FF' : ratio > 0.42 ? mixHex('#FF9F43', '#5CE1FF', (ratio - 0.42) / 0.3) : mixHex('#FF3B6B', '#FF9F43', ratio / 0.42);
+    if (isGold) col = '#FFD166';
+
+    if (isGold) {
+      let s = ((x[1] - x[0]) % L + L) % L;
+      const arcSpan = Math.min((s / L) * Math.PI * 2 * 0.8, 0.45);
+      ctx.beginPath(); ctx.arc(CX, CY, R, ang - arcSpan, ang);
+      ctx.strokeStyle = 'rgba(255,209,102,0.18)'; ctx.lineWidth = 34; ctx.stroke();
+      ctx.beginPath(); ctx.arc(CX, CY, R, 0, Math.PI * 2);
+      ctx.beginPath(); ctx.arc(cx, cy, 22, 0, Math.PI * 2);
+      ctx.strokeStyle = '#FFD166'; ctx.lineWidth = 2; ctx.stroke();
+    }
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ang - Math.PI / 2);
+    ctx.shadowColor = col; ctx.shadowBlur = isGold ? 18 : 10;
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.roundRect(isGold ? -15 : -12, isGold ? -7 : -5.5, isGold ? 30 : 24, isGold ? 14 : 11, 6);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const avgKmh = Math.round((sumV / N / vEq) * 100);
+  const gCol = avgKmh > 75 ? '#5CE1FF' : avgKmh > 45 ? '#FF9F43' : '#FF3B6B';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#8E9AAF'; ctx.font = '600 20px sans-serif';
+  ctx.fillText('全路平均车速', CX, CY - 55);
+  ctx.fillStyle = gCol; ctx.font = '700 68px ui-monospace, monospace';
+  ctx.fillText(`${avgKmh} km/h`, CX, CY + 5);
+  ctx.fillStyle = jamCount > 0 ? '#FF3B6B' : '#5CE1FF';
+  ctx.font = '700 22px sans-serif';
+  ctx.fillText(jamCount > 0 ? `拥堵停走：${jamCount} / ${N} 辆` : '畅通巡航 · 0 拥堵', CX, CY + 68);
+}
+
+document.getElementById('slN').oninput = (e) => {
+  N = Number(e.target.value);
+  document.getElementById('vN').textContent = `${N} 辆`;
+  resetSim();
+};
+document.getElementById('slA').oninput = (e) => {
+  alpha = Number(e.target.value);
+  document.getElementById('vA').textContent = alpha.toFixed(2);
+};
+document.getElementById('btnBrake').onclick = () => { brakeTimer = 0.55; };
+document.getElementById('btnSponge').onclick = (e) => {
+  spongeOn = !spongeOn;
+  e.target.classList.toggle('active', spongeOn);
+  e.target.textContent = spongeOn ? '🟡 海绵金车：已开启' : '🟡 海绵金车：关闭';
+};
+document.getElementById('btnReset').onclick = resetSim;
+
+resetSim();
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000) * 1.8;
+  last = now;
+  const sub = 6;
+  for (let k = 0; k < sub; k++) step(dt / sub);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
