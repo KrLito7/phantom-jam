@@ -28,13 +28,13 @@
     align-items: center;
     padding: 20px 16px 36px;
   }
-  .header { text-align: center; max-width: 680px; margin-bottom: 14px; }
+  .header { text-align: center; max-width: 680px; margin-bottom: 12px; }
   .tag { font-family: ui-monospace, monospace; font-size: 12px; letter-spacing: 2px; color: var(--ice); }
   h1 { margin: 6px 0; font-size: 26px; font-weight: 800; }
   .sub { font-size: 14px; color: var(--muted); line-height: 1.5; }
   .stage-wrap {
     position: relative;
-    width: min(520px, 94vw);
+    width: min(500px, 92vw);
     aspect-ratio: 1 / 1;
     display: grid;
     place-items: center;
@@ -79,7 +79,7 @@
   <div class="header">
     <div class="tag">PHYSICS SIM · 幽灵堵车物理模拟</div>
     <h1>幽灵堵车 · 交互式物理流模拟器</h1>
-    <div class="sub">基于 Bando 跟驰模型与 Stern (2018) 单车消波控制。轻点一次「轻踩半秒刹车」看红波倒灌，再打开「海绵金车」看它如何 1 车吸干整条拥堵波。</div>
+    <div class="sub">基于 Bando 跟驰模型与 Stern (2018) 单车消波控制。轻点一次「轻踩 0.5s 刹车」看红波倒灌，再打开「海绵金车」看它如何 1 车吸干整条拥堵波。</div>
   </div>
 
   <div class="stage-wrap">
@@ -88,12 +88,12 @@
 
   <div class="controls">
     <div class="row">
-      <div class="row-top"><span>车流密度（车辆数 N）</span><span class="val" id="vN">26 辆</span></div>
-      <input id="slN" type="range" min="12" max="42" value="26" />
+      <div class="row-top"><span>车流密度（车辆数 N，越右越拥挤）</span><span class="val" id="vN">24 辆</span></div>
+      <input id="slN" type="range" min="16" max="32" value="24" />
     </div>
     <div class="row">
-      <div class="row-top"><span>人类反应灵敏度（越左越迟钝、越易堵）</span><span class="val" id="vA">1.90</span></div>
-      <input id="slA" type="range" min="1.3" max="6.0" step="0.1" value="1.9" />
+      <div class="row-top"><span>人类反应灵敏度（越左越迟钝、越易堵）</span><span class="val" id="vA">4.60</span></div>
+      <input id="slA" type="range" min="4.0" max="6.8" step="0.1" value="4.6" />
     </div>
     <div class="btns">
       <button class="brake" id="btnBrake">⚡ 轻踩 0.5s 刹车</button>
@@ -112,10 +112,11 @@ const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 const W = 900, H = 900, CX = 450, CY = 450, R = 330;
 
-let N = 26, L = 320, sMin = 4.4, hc = 11.8, w = 2.5, vmax = 24.0;
-let alpha = 1.9;
+let N = 24, L = 320, sMin = 4.4, hc = 12.2, w = 2.7, vmax = 22.0;
+let alpha = 4.6;
 let spongeOn = false;
 let brakeTimer = 0;
+let vcSmooth = 10.0;
 let x = [], v = [], a = [];
 
 function V(s) {
@@ -125,7 +126,7 @@ function V(s) {
 }
 
 function resetSim() {
-  L = Math.max(180, N * 12.6);
+  L = 220 + N * 4.2;
   const s0 = L / N;
   const vEq = V(s0);
   x = new Float64Array(N);
@@ -133,6 +134,7 @@ function resetSim() {
   a = new Float64Array(N);
   for (let i = 0; i < N; i++) { x[i] = i * s0; v[i] = vEq; }
   brakeTimer = 0;
+  vcSmooth = vEq * 0.65;
 }
 
 function mixHex(c1, c2, t) {
@@ -143,33 +145,43 @@ function mixHex(c1, c2, t) {
 
 function step(dt) {
   const s0 = L / N, vEq = V(s0);
-  let sumV = 0;
-  for (let i = 0; i < N; i++) sumV += v[i];
-  const avgV = sumV / N;
+  let sumH = 0, cntH = 0, jamH = 0, minH = 1e9;
+  for (let i = 0; i < N; i++) {
+    if (spongeOn && i === 0) continue;
+    sumH += v[i];
+    cntH++;
+    if (v[i] < minH) minH = v[i];
+    if (v[i] < vEq * 0.45) jamH++;
+  }
+  const avgH = sumH / Math.max(1, cntH);
 
   for (let i = 0; i < N; i++) {
     const j = (i + 1) % N;
     let s = x[j] - x[i]; if (s <= 0) s += L;
     const dv = v[j] - v[i];
-    let acc = alpha * (V(s) - v[i]) + (dv < 0 && s < hc + 3 ? 0.35 * dv : 0);
+    let acc = alpha * (V(s) - v[i]) + (dv < 0 && s < hc + 3 ? 0.38 * dv : 0);
     if (s < sMin + 1.6) {
       const pen = (sMin + 1.6 - s) / 1.6;
       acc -= 18 * pen * pen;
       if (dv < 0) acc += 3 * dv * pen;
     }
-    if (i === 5 && brakeTimer > 0) acc -= 18.0;
+    if ((i === 5 || i === 6) && brakeTimer > 0) acc -= 24.0;
+
     if (spongeOn && i === 0) {
       const sSafe = Math.max(0.1, s - (sMin + 1.5));
       const vLead = v[j];
-      const vHold = Math.max(avgV * 0.96, vEq * 0.65);
-      let vCmd = Math.min(vEq * 0.9, vHold + 1.2);
-      if (sSafe <= 5.5) vCmd = Math.min(vCmd, Math.max(1.5, vLead * 0.95));
-      else if (sSafe < 22) {
-        const u = (sSafe - 5.5) / 16.5;
-        const vl = Math.min(vCmd, vLead + 1.5);
-        vCmd = vl + (vCmd - vl) * (u * u * (3 - 2 * u));
+      const targetCap = jamH > 0
+        ? Math.max(vEq * 0.58, Math.min(vEq * 0.66, avgH * 0.90))
+        : (minH > vEq * 0.56 ? vEq * 0.90 : vEq * 0.64);
+      vcSmooth += (targetCap - vcSmooth) * Math.min(1, 0.55 * dt);
+      let vCmd = vcSmooth;
+      if (sSafe <= 5.5) vCmd = Math.min(vcSmooth, Math.max(1.5, vLead * 0.95));
+      else if (sSafe < 24.0) {
+        const u = (sSafe - 5.5) / 18.5;
+        const vl = Math.min(vcSmooth, vLead + 1.2);
+        vCmd = vl + (vcSmooth - vl) * (u * u * (3 - 2 * u));
       }
-      acc = 2.4 * (vCmd - v[i]);
+      acc = 2.6 * (vCmd - v[i]);
     }
     a[i] = Math.max(-16, Math.min(6.5, acc));
   }
@@ -186,7 +198,6 @@ function draw() {
   ctx.clearRect(0, 0, W, H);
   const vEq = V(L / N);
 
-  // Track
   ctx.beginPath(); ctx.arc(CX, CY, R, 0, Math.PI * 2);
   ctx.strokeStyle = 'rgba(92,225,255,0.08)'; ctx.lineWidth = 44; ctx.stroke();
   ctx.beginPath(); ctx.arc(CX, CY, R - 22, 0, Math.PI * 2);
@@ -196,7 +207,7 @@ function draw() {
   let sumV = 0, jamCount = 0;
   for (let i = 0; i < N; i++) {
     sumV += v[i];
-    if (v[i] < vEq * 0.5) jamCount++;
+    if (v[i] < vEq * 0.48 && !(spongeOn && i === 0)) jamCount++;
     const px = ((x[i] % L) + L) % L;
     const ang = -(px / L) * Math.PI * 2;
     const cx = CX + Math.cos(ang) * R, cy = CY + Math.sin(ang) * R;
@@ -210,7 +221,6 @@ function draw() {
       const arcSpan = Math.min((s / L) * Math.PI * 2 * 0.8, 0.45);
       ctx.beginPath(); ctx.arc(CX, CY, R, ang - arcSpan, ang);
       ctx.strokeStyle = 'rgba(255,209,102,0.18)'; ctx.lineWidth = 34; ctx.stroke();
-      ctx.beginPath(); ctx.arc(CX, CY, R, 0, Math.PI * 2);
       ctx.beginPath(); ctx.arc(cx, cy, 22, 0, Math.PI * 2);
       ctx.strokeStyle = '#FFD166'; ctx.lineWidth = 2; ctx.stroke();
     }
@@ -230,12 +240,15 @@ function draw() {
   const gCol = avgKmh > 75 ? '#5CE1FF' : avgKmh > 45 ? '#FF9F43' : '#FF3B6B';
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillStyle = '#8E9AAF'; ctx.font = '600 20px sans-serif';
-  ctx.fillText('全路平均车速', CX, CY - 55);
+  ctx.fillText('全路平均车速', CX, CY - 58);
   ctx.fillStyle = gCol; ctx.font = '700 68px ui-monospace, monospace';
-  ctx.fillText(`${avgKmh} km/h`, CX, CY + 5);
-  ctx.fillStyle = jamCount > 0 ? '#FF3B6B' : '#5CE1FF';
+  ctx.fillText(`${avgKmh} km/h`, CX, CY + 2);
+  ctx.fillStyle = jamCount > 0 ? '#FF3B6B' : spongeOn ? '#FFD166' : '#5CE1FF';
   ctx.font = '700 22px sans-serif';
-  ctx.fillText(jamCount > 0 ? `拥堵停走：${jamCount} / ${N} 辆` : '畅通巡航 · 0 拥堵', CX, CY + 68);
+  const statusTxt = jamCount > 0
+    ? (spongeOn ? `海绵吸收中 · 剩余 ${jamCount} 辆拥堵` : `拥堵停走：${jamCount} / ${N} 辆`)
+    : (spongeOn ? '海绵缓冲生效 · 0 拥堵畅通' : '畅通巡航 · 0 拥堵');
+  ctx.fillText(statusTxt, CX, CY + 68);
 }
 
 document.getElementById('slN').oninput = (e) => {
@@ -247,9 +260,16 @@ document.getElementById('slA').oninput = (e) => {
   alpha = Number(e.target.value);
   document.getElementById('vA').textContent = alpha.toFixed(2);
 };
-document.getElementById('btnBrake').onclick = () => { brakeTimer = 0.55; };
+document.getElementById('btnBrake').onclick = () => { brakeTimer = 0.90; };
 document.getElementById('btnSponge').onclick = (e) => {
   spongeOn = !spongeOn;
+  if (spongeOn) {
+    const vEq = V(L / N);
+    let sumH = 0;
+    for (let i = 1; i < N; i++) sumH += v[i];
+    const avgH = sumH / Math.max(1, N - 1);
+    vcSmooth = Math.max(vEq * 0.60, Math.min(vEq * 0.66, avgH * 0.92));
+  }
   e.target.classList.toggle('active', spongeOn);
   e.target.textContent = spongeOn ? '🟡 海绵金车：已开启' : '🟡 海绵金车：关闭';
 };
@@ -258,7 +278,7 @@ document.getElementById('btnReset').onclick = resetSim;
 resetSim();
 let last = performance.now();
 function loop(now) {
-  const dt = Math.min(0.05, (now - last) / 1000) * 1.8;
+  const dt = Math.min(0.05, (now - last) / 1000) * 2.8;
   last = now;
   const sub = 6;
   for (let k = 0; k < sub; k++) step(dt / sub);
