@@ -1,0 +1,7 @@
+node_modules/
+video-project/node_modules/
+video-project/renders/
+video-project/review/
+video-project/audio/
+video-project/cover/
+video-project/engine/fonts/*.ttf

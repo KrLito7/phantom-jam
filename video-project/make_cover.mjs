@@ -2,21 +2,29 @@
 // using the clean ring centerpiece cropped from review/s_0030.50.png.
 import fs from 'node:fs';
 import path from 'node:path';
-import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
-
-const require = createRequire('D:/Vibe/package.json');
-const {chromium} = require('playwright-core');
+import {chromium} from 'playwright-core';
 
 const PROJ = path.dirname(fileURLToPath(import.meta.url));
 const COVER_DIR = path.join(PROJ, 'cover');
 fs.mkdirSync(COVER_DIR, {recursive: true});
 
-const bgB64 = fs.readFileSync(path.join(PROJ, 'review/s_0030.50.png')).toString('base64');
+const stillPath = path.join(PROJ, 'review/s_0030.50.png');
+if (!fs.existsSync(stillPath)) {
+  throw new Error('Missing review/s_0030.50.png — run `node render.mjs --stills 30.5` first.');
+}
+const bgB64 = fs.readFileSync(stillPath).toString('base64');
+
+const fontsDir = path.join(PROJ, 'engine/fonts');
+const sansPath = path.join(fontsDir, 'NotoSansSC-VF.ttf');
+const monoPath = path.join(fontsDir, 'JetBrainsMono.ttf');
+const fontCss = [
+  fs.existsSync(sansPath) ? `@font-face{font-family:"VK Sans";src:url("file:///${sansPath.replace(/\\/g, '/')}");font-weight:100 900}` : '',
+  fs.existsSync(monoPath) ? `@font-face{font-family:"VK Mono";src:url("file:///${monoPath.replace(/\\/g, '/')}");font-weight:100 800}` : '',
+].join('\n');
 
 const html = `<!doctype html><html><head><meta charset="utf-8"><style>
-@font-face{font-family:"VK Sans";src:url("file:///D:/Vibe/zero-engine/fonts/NotoSansSC-VF.ttf");font-weight:100 900}
-@font-face{font-family:"VK Mono";src:url("file:///D:/Vibe/zero-engine/fonts/JetBrainsMono.ttf");font-weight:100 800}
+${fontCss}
 html,body{margin:0;background:#070A12}
 </style></head><body>
 <canvas id="c"></canvas>
@@ -181,7 +189,13 @@ window.render43 = async function() {
 const tmpHtml = path.join(COVER_DIR, '_cover.html');
 fs.writeFileSync(tmpHtml, html, 'utf8');
 
-const browser = await chromium.launch({channel: 'msedge', headless: true});
+async function launchBrowser() {
+  for (const ch of ['msedge', 'chrome', undefined]) {
+    try { return await chromium.launch({...(ch ? {channel: ch} : {}), headless: true}); } catch {}
+  }
+  throw new Error('Could not launch Edge, Chrome, or Playwright Chromium.');
+}
+const browser = await launchBrowser();
 const page = await browser.newPage({viewport: {width: 1440, height: 1920}, deviceScaleFactor: 1});
 await page.goto('file:///' + tmpHtml.replace(/\\/g, '/'));
 

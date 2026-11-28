@@ -1,0 +1,20 @@
+{
+  "name": "phantom-jam-video",
+  "private": true,
+  "type": "module",
+  "description": "Code-driven 9:16 video renderer for Phantom Traffic Jam",
+  "scripts": {
+    "fonts": "node get-fonts.mjs",
+    "sim": "node sim.js",
+    "tts": "node tts.mjs",
+    "events": "node render.mjs --events",
+    "sheet": "node render.mjs --sheet 16",
+    "render": "node render.mjs --jobs 4",
+    "audio": "node bgm.mjs",
+    "cover": "node make_cover.mjs"
+  },
+  "dependencies": {
+    "msedge-tts": "^2.1.0",
+    "playwright-core": "^1.64.1"
+  }
+}

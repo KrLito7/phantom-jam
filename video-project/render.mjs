@@ -1,5 +1,4 @@
-// Node renderer for 1080x1920 vertical Vibe films using playwright-core + Edge + ffmpeg.
-// Mounts /engine/ -> D:/Vibe/zero-engine/ so shared vk.js, vk-kit.js, and fonts work seamlessly.
+// Node renderer for 1080x1920 vertical Vibe films using playwright-core + Edge/Chrome + ffmpeg.
 // Usage:
 //   node render.mjs --sheet 16
 //   node render.mjs --motion 27.0 34.0 12
@@ -12,15 +11,12 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
-import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
-
-const require = createRequire('D:/Vibe/package.json');
-const {chromium} = require('playwright-core');
+import {chromium} from 'playwright-core';
 
 const PROJ = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
-const ENGINE = 'D:/Vibe/zero-engine';
+const ENGINE = path.join(PROJ, 'engine');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -37,9 +33,18 @@ function startServer() {
     const srv = http.createServer((req, res) => {
       const urlPath = (req.url || '/').split('?')[0];
       if (urlPath.startsWith('/favicon')) { res.writeHead(204); res.end(); return; }
+      if (urlPath === '/' || urlPath === '/index.html') {
+        let html = fs.readFileSync(path.join(PROJ, 'index.html'), 'utf8');
+        html = html.replace(/@font-face\{[^}]*url\("\/engine\/fonts\/([^"]+)"\)[^}]*\}\r?\n?/g, (m, fname) =>
+          fs.existsSync(path.join(ENGINE, 'fonts', fname)) ? m : ''
+        );
+        res.writeHead(200, {'Content-Type': MIME['.html'], 'Cache-Control': 'no-store'});
+        res.end(html);
+        return;
+      }
       let file;
       if (urlPath.startsWith('/engine/')) file = path.join(ENGINE, urlPath.slice('/engine/'.length));
-      else file = path.join(PROJ, urlPath === '/' ? 'index.html' : urlPath.slice(1));
+      else file = path.join(PROJ, urlPath.slice(1));
       if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end('not found'); return; }
       const ext = path.extname(file).toLowerCase();
       res.writeHead(200, {'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-store'});
@@ -52,13 +57,19 @@ function startServer() {
   });
 }
 
+async function launchBrowser() {
+  const args = ['--disable-lcd-text', '--run-all-compositor-stages-before-draw', '--force-color-profile=srgb'];
+  for (const ch of ['msedge', 'chrome', undefined]) {
+    try {
+      return await chromium.launch({...(ch ? {channel: ch} : {}), headless: true, args});
+    } catch {}
+  }
+  throw new Error('Could not launch Edge, Chrome, or Playwright Chromium.');
+}
+
 async function withPage(fn) {
   const {srv, url} = await startServer();
-  const browser = await chromium.launch({
-    channel: 'msedge',
-    headless: true,
-    args: ['--disable-lcd-text', '--run-all-compositor-stages-before-draw', '--force-color-profile=srgb'],
-  });
+  const browser = await launchBrowser();
   try {
     const page = await browser.newPage({viewport: {width: 1080, height: 1920}, deviceScaleFactor: 1});
     page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.error('[page]', m.text()); });
@@ -68,6 +79,7 @@ async function withPage(fn) {
     return await fn(page);
   } finally {
     await browser.close();
+    srv.closeAllConnections?.();
     srv.close();
   }
 }

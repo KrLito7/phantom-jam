@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {MsEdgeTTS, OUTPUT_FORMAT} from 'file:///D:/Vibe/node_modules/msedge-tts/dist/index.js';
+import {MsEdgeTTS, OUTPUT_FORMAT} from 'msedge-tts';
 
 const PROJ = path.dirname(fileURLToPath(import.meta.url));
 const VOICE_DIR = path.join(PROJ, 'audio/voice');
@@ -195,7 +195,9 @@ tts.close();
 
 const totalDur = +cursor.toFixed(2);
 const timeline = {fps: 60, width: 1080, height: 1920, dur: totalDur, shots};
-fs.writeFileSync(path.join(PROJ, 'timeline.json'), JSON.stringify(timeline, null, 2), 'utf8');
+const tlJson = JSON.stringify(timeline, null, 2);
+fs.writeFileSync(path.join(PROJ, 'timeline.json'), tlJson, 'utf8');
+fs.writeFileSync(path.join(PROJ, 'timeline.js'), `window.TIMELINE = ${tlJson};\n`, 'utf8');
 
 // Build master 48kHz stereo voiceover.wav aligned to timeline
 const SR = 48000;
